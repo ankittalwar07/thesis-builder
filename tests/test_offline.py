@@ -245,7 +245,7 @@ def test_local_config_routes_every_tier_to_the_local_server(monkeypatch):
         cfg = client.tier(tier)
         assert cfg.primary.startswith("ollama_chat/")
         assert cfg.api_base == "http://192.168.1.50:11434"
-        assert cfg.instructor_mode == "json" and not cfg.enable_prompt_cache
+        assert cfg.instructor_mode == "json_schema" and not cfg.enable_prompt_cache
 
     seen = {}
 
@@ -273,8 +273,73 @@ def test_local_config_routes_every_tier_to_the_local_server(monkeypatch):
     assert client.complete(tier="quality", messages=[{"role": "user", "content": "hi"}],
                            response_model=Out).ok
     assert seen["api_base"] == "http://192.168.1.50:11434"
-    assert seen["mode"] == llm_mod.instructor.Mode.JSON
+    assert seen["mode"] == llm_mod.instructor.Mode.JSON_SCHEMA
+    # The schema is described once in the prompt; the caller's list is untouched.
+    assert seen["messages"][0]["role"] == "system" and '"ok"' in seen["messages"][0]["content"]
     assert seen["model"] == "ollama_chat/thesis-70b"
+
+
+def test_local_server_gets_the_schema_as_a_decoding_constraint(monkeypatch):
+    """End to end through LiteLLM against a stand-in Ollama server: the request
+    carries the answer's JSON schema as ``format`` (so the model cannot echo the
+    schema or stop mid-object) and the reply parses into the response model."""
+    import json as _json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from thesis_builder import llm as llm_mod
+    from thesis_builder.schemas import QueryPlan
+
+    seen: list[dict] = []
+    answer = {"queries": [{"query": "HBM suppliers 2026", "target_layer": "enabling",
+                           "rationale": "memory is the bottleneck"}]}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            body = _json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path != "/api/chat":  # e.g. LiteLLM asking /api/show for model info
+                out = b"{}"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+                return
+            seen.append(body)
+            out = _json.dumps({
+                "model": body["model"], "created_at": "2026-11-29T00:00:00Z",
+                "message": {"role": "assistant", "content": _json.dumps(answer)},
+                "done": True, "done_reason": "stop",
+                "prompt_eval_count": 100, "eval_count": 40,
+            }).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setenv("OLLAMA_API_BASE", f"http://127.0.0.1:{srv.server_port}")
+        client = llm_mod.LLMClient(config_path=ROOT / "config" / "models.local.yaml")
+        plan = client.complete(
+            tier="small",
+            messages=[{"role": "system", "content": "Plan searches."},
+                      {"role": "user", "content": "Theme: AI infrastructure"}],
+            response_model=QueryPlan,
+        )
+    finally:
+        srv.shutdown()
+    assert plan.queries[0].target_layer == "enabling"
+    req = seen[0]
+    assert isinstance(req["format"], dict) and "queries" in req["format"]["properties"]
+    assert req["options"]["num_predict"] == 1024
+    assert req["messages"][0]["content"].startswith("Plan searches.")
+    assert "do not repeat the schema" in req["messages"][0]["content"]
 
 
 def test_config_env_default_and_selection(monkeypatch):

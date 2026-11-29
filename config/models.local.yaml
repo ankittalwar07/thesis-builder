@@ -8,6 +8,11 @@
 # below are created from the Modelfiles in config/ollama/, which give them a
 # larger context window than Ollama's default.
 #
+# instructor_mode json_schema sends each answer's JSON schema to Ollama as a
+# decoding constraint, so the model can only write a valid answer. With plain
+# "json" mode the open models sometimes copied the schema back first and ran
+# out of tokens before the answer was complete.
+#
 # The server address defaults to this machine. To use the box from another
 # computer (for example at a demo booth), set OLLAMA_API_BASE to its address.
 
@@ -16,8 +21,8 @@ tiers:
     # Source summaries: many short calls, so a small fast model.
     primary: ollama_chat/thesis-8b
     api_base: ${OLLAMA_API_BASE:-http://localhost:11434}
-    instructor_mode: json
-    max_tokens: 512
+    instructor_mode: json_schema
+    max_tokens: 1024
     temperature: 0.2
     timeout_s: 600
 
@@ -25,8 +30,8 @@ tiers:
     # Planner, coverage audit, draft tree, Skeptic critiques.
     primary: ollama_chat/thesis-70b
     api_base: ${OLLAMA_API_BASE:-http://localhost:11434}
-    instructor_mode: json
-    max_tokens: 2048
+    instructor_mode: json_schema
+    max_tokens: 4096
     temperature: 0.3
     timeout_s: 1800
 
@@ -34,7 +39,7 @@ tiers:
     # Synthesizer: the final tree, memo, diagram and one answer per critique.
     primary: ollama_chat/thesis-70b
     api_base: ${OLLAMA_API_BASE:-http://localhost:11434}
-    instructor_mode: json
+    instructor_mode: json_schema
     max_tokens: 8192
     temperature: 0.4
     timeout_s: 5400
