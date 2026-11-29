@@ -98,3 +98,18 @@ Ollama only listens to its own machine by default. To let a laptop use the
 box, set `OLLAMA_HOST` to `0.0.0.0` on the box (see Ollama's FAQ), then on the
 laptop set `OLLAMA_API_BASE` to `http://<box address>:11434`. Do this only on a
 network you trust: anyone who can reach that address can use the models.
+
+## If a run stops with "max_tokens length limit"
+
+That means a model ran out of room before finishing a structured answer. The
+local config sends every answer's schema to Ollama as a constraint
+(`instructor_mode: json_schema`), which stops the model from copying the
+schema back instead of answering. If you still see it, get the latest code
+and run again:
+
+```bash
+git pull
+uv sync
+```
+
+Searches already made are cached in `.diskcache`, so a rerun starts faster.

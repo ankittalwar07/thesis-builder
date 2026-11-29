@@ -302,7 +302,14 @@ class LLMClient:
         temperature: float,
         timeout: int,
     ) -> tuple[BaseModel, dict[str, Any]]:
-        client = instructor.from_litellm(litellm_completion, mode=_instructor_mode(tcfg.instructor_mode))
+        mode = _instructor_mode(tcfg.instructor_mode)
+        if mode == instructor.Mode.JSON_SCHEMA:
+            # The schema goes to the server as a decoding constraint (Ollama's
+            # ``format``), so the model cannot echo it back or stop mid-object.
+            # Instructor does not put it in the prompt in this mode, so add it
+            # once here: the model still needs the field descriptions.
+            messages = _with_schema_hint(messages, response_model)
+        client = instructor.from_litellm(litellm_completion, mode=mode)
         max_retries = int(self._instructor_cfg.get("max_retries", 3))
         # instructor returns (obj, raw_completion) when using create_with_completion;
         # we want both so we can extract usage / cost from the raw side.
@@ -376,6 +383,21 @@ class LLMClient:
 
 def _endpoint_kwargs(tcfg: TierConfig) -> dict[str, Any]:
     return {"api_base": tcfg.api_base} if tcfg.api_base else {}
+
+
+def _with_schema_hint(messages: list[dict[str, Any]], response_model: type[BaseModel]) -> list[dict[str, Any]]:
+    """Return a copy of ``messages`` with the response schema described in the system message."""
+    hint = (
+        "Reply with one JSON object that matches this JSON schema. Fill in the values; "
+        "do not repeat the schema itself.\n"
+        + json.dumps(response_model.model_json_schema(), separators=(",", ":"), ensure_ascii=False)
+    )
+    out = [dict(m) for m in messages]
+    if out and out[0].get("role") == "system" and isinstance(out[0].get("content"), str):
+        out[0]["content"] = f"{out[0]['content']}\n\n{hint}"
+    else:
+        out.insert(0, {"role": "system", "content": hint})
+    return out
 
 
 
